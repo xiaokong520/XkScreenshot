@@ -365,6 +365,13 @@ public sealed class SettingsWindow : Window
             }
         };
 
+        // 三个数字框都只收数字，但范围是另一回事：敲进去的 200 秒本身是合法数字，
+        // 只有对着范围才知道合不合规。失焦就夹回来，框里当场变成 120 —— 不写回去的话，
+        // 界面上那个 200 会一直留着，存下的却是 120（见 ReadNumber）
+        _historyCapacity.LostFocus += (_, _) => HistoryCapacityFromUi();
+        _scrollMaxHeight.LostFocus += (_, _) => ScrollMaxHeightFromUi();
+        _gifMaxSeconds.LostFocus += (_, _) => GifSecondsFromUi();
+
         foreach (var (_, label) in Actions) _defaultAction.Items.Add(label);
         foreach (var (_, label) in Themes) _theme.Items.Add(label);
         _scrollMode.Items.Add("自动");
@@ -551,8 +558,9 @@ public sealed class SettingsWindow : Window
             Card(Icons.Eye, "显示快捷键提示面板", null, _showHints),
             Card(Icons.Cursor, "默认用控件级检测", null, _elementMode),
             Card(Icons.History, "记住多少条截屏历史",
-                $"最多 {CaptureHistory.MaxCapacity} 条。",
-                Line(_historyCapacity, Suffix("条"))),
+                "每条历史压着一张整屏画面，留得越多越占磁盘。",
+                Line(_historyCapacity,
+                    Suffix($"条（{CaptureHistory.MinCapacity}–{CaptureHistory.MaxCapacity}）"))),
             StackedCard(Icons.Folder, "截屏历史存放目录",
                 "每条历史含一张整屏画面。改路径时已存下的会一起搬过去。",
                 Fill(_historyDir, Button("浏览…", BrowseHistoryDir))),
@@ -560,13 +568,16 @@ public sealed class SettingsWindow : Window
                 _clearHistory = Button("清空", ClearHistory)),
             Card(Icons.Scroll, "长截图滚动方式", null, _scrollMode),
             Card(Icons.MoveVertical, "长截图最大高度", null,
-                Line(_scrollMaxHeight, Suffix("像素（1000–60000）"))));
+                Line(_scrollMaxHeight,
+                    Suffix($"像素（{ScrollOptions.MinHeightLimit}–{ScrollOptions.MaxHeightLimit}）"))));
 
         // 单开一页而不是塞进「截图」：那一页已经有八张卡，再加几张就要滚动着找设置了
         AddPage(Icons.Record, "录制",
             Card(Icons.Record, "画质",null,_gifQuality),
             Card(Icons.Record, "帧率",null,_gifFps),
-            Card(Icons.Timer,"最长时长", null,Line(_gifMaxSeconds, Suffix("秒（2–120）"))),
+            Card(Icons.Timer,"最长时长", null,
+                Line(_gifMaxSeconds,
+                    Suffix($"秒（{GifOptions.MinSeconds}–{GifOptions.MaxSecondsLimit}）"))),
             Card(Icons.Cursor,"录制光标",null,_gifCursor));
 
         AddPage(Icons.ScanLine, "识别 / 翻译",
@@ -1891,6 +1902,40 @@ public sealed class SettingsWindow : Window
     }
 
     /// <summary>
+    /// 读一个数字框，把超出范围的值夹回去，并**把结果写回框里**。
+    ///
+    /// 为什么要写回去：只在背后夹的话，框里那个 200 会一直留着，用户以为存下的就是 200
+    /// （实际是 120）；下次打开设置又变成 120，看起来像程序自己改了他填的数。
+    ///
+    /// 为什么不在敲的时候拦：边打边被吞掉一个字符，用起来像键盘坏了 ——「2」「0」「0」的
+    /// 第三下没有反应，人只会以为程序没接住。所以放在失焦和保存两处。
+    /// </summary>
+    private static int ReadNumber(TextBox box, int min, int max, int fallback)
+    {
+        int value = int.TryParse(
+            box.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
+            ? Math.Clamp(parsed, min, max)
+            : fallback;
+
+        string text = value.ToString(CultureInfo.InvariantCulture);
+        if (box.Text != text) box.Text = text;
+
+        return value;
+    }
+
+    private int HistoryCapacityFromUi()
+        => ReadNumber(_historyCapacity, CaptureHistory.MinCapacity, CaptureHistory.MaxCapacity,
+            CaptureHistory.DefaultCapacity);
+
+    private int ScrollMaxHeightFromUi()
+        => ReadNumber(_scrollMaxHeight, ScrollOptions.MinHeightLimit, ScrollOptions.MaxHeightLimit,
+            ScrollOptions.Standard.MaxHeight);
+
+    private int GifSecondsFromUi()
+        => ReadNumber(_gifMaxSeconds, GifOptions.MinSeconds, GifOptions.MaxSecondsLimit,
+            GifOptions.DefaultMaxSeconds);
+
+    /// <summary>
     /// 把界面上的东西收进草稿。返回 false 表示有一项没过关，草稿不算数，别往下走。
     /// </summary>
     private bool Harvest()
@@ -1946,10 +1991,7 @@ public sealed class SettingsWindow : Window
 
         // 解析不出来（粘进去一段乱七八糟的）就退回默认值 —— 用户来这儿是想调条数，
         // 不是想把历史清成一条不剩
-        _draft.HistoryCapacity = int.TryParse(
-            _historyCapacity.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int capacity)
-            ? Math.Clamp(capacity, CaptureHistory.MinCapacity, CaptureHistory.MaxCapacity)
-            : CaptureHistory.DefaultCapacity;
+        _draft.HistoryCapacity = HistoryCapacityFromUi();
 
         _draft.Recognition.Mode = _ocrMode.SelectedIndex == 1 ? OcrMode.Online : OcrMode.Offline;
         _draft.Translation.Mode = _translationMode.SelectedIndex == 1 ? OcrMode.Online : OcrMode.Offline;
@@ -1961,17 +2003,12 @@ public sealed class SettingsWindow : Window
         _draft.ModelsDirectory = _modelsDir.Text.Trim();
 
         _draft.ScrollMode = _scrollMode.SelectedIndex == 1 ? ScrollMode.Manual : ScrollMode.Auto;
-        _draft.ScrollMaxHeight = int.TryParse(
-            _scrollMaxHeight.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int maxHeight)
-            ? Math.Clamp(maxHeight, 1000, 60000) : ScrollOptions.Standard.MaxHeight;
+        _draft.ScrollMaxHeight = ScrollMaxHeightFromUi();
 
         _draft.GifFps = GifFpsChoices[Math.Max(0, _gifFps.SelectedIndex)];
         _draft.GifQuality = GifQualities[
             Math.Clamp(_gifQuality.SelectedIndex, 0, GifQualities.Length - 1)].Quality;
-        _draft.GifMaxSeconds = int.TryParse(
-            _gifMaxSeconds.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int gifSeconds)
-            ? Math.Clamp(gifSeconds, GifOptions.MinSeconds, GifOptions.MaxSecondsLimit)
-            : GifOptions.DefaultMaxSeconds;
+        _draft.GifMaxSeconds = GifSecondsFromUi();
         _draft.GifCaptureCursor = _gifCursor.IsChecked == true;
 
         return true;
