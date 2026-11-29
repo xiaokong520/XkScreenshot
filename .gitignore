@@ -5,7 +5,7 @@ publish-debug/
 installer/out/
 stage/
 dist/
-release-notes.md
+# release-notes.md 不忽略：它是发版说明的源文件（生成物已改写到 RUNNER_TEMP）
 .vs/
 *.user
 *.suo

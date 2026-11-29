@@ -157,24 +157,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = '${{ steps.ver.outputs.version }}'
-          @"
-          ## 下载哪个
+          $header = @"
+          ## 文件
 
           | 文件 | 说明 |
           | --- | --- |
           | ``XkScreenshot-$v-setup.exe`` | 安装版。体积小，要先装 [.NET 8 桌面运行时](https://dotnet.microsoft.com/download/dotnet/8.0)（x64） |
-          | ``XkScreenshot-$v-setup-selfcontained.exe`` | 安装版。运行时已经打进包里，装完直接能跑 |
+          | ``XkScreenshot-$v-setup-selfcontained.exe`` | 安装版。带运行时 |
           | ``XkScreenshot-$v-portable.zip`` | 免安装，解压即用。要先装 .NET 8 桌面运行时（x64） |
-          | ``XkScreenshot-$v-portable-selfcontained.zip`` | 免安装，解压即用。运行时在包里，什么都不用装 |
+          | ``XkScreenshot-$v-portable-selfcontained.zip`` | 免安装，解压即用。 |
 
-          不确定机器上装没装运行时，就挑带 selfcontained 的那两个。
-
-          安装版装在 ``%LocalAppData%\Programs\XkScreenshot``，不弹 UAC。
+          安装版装在 ``%LocalAppData%\Programs\XkScreenshot``。
           OCR 和翻译的模型不在包里，程序里按需下载。
 
           需要 Windows 10 1809 及以上，x64。
-          "@ | Out-File release-notes.md -Encoding utf8
+
+          "@
+          $out = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          $body = Get-Content (Join-Path $env:GITHUB_WORKSPACE 'release-notes.md') -Raw -ErrorAction Stop
+          ($header.TrimEnd() + "`n`n" + $body.TrimEnd() + "`n") |
+            Set-Content $out -Encoding utf8
 
           $files = Get-ChildItem dist | ForEach-Object FullName
           gh release create '${{ github.ref_name }}' $files `
-            --title "XkScreenshot $v" --notes-file release-notes.md
+            --title "XkScreenshot $v" --notes-file $out
